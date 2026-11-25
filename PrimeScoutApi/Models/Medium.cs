@@ -23,6 +23,8 @@ public partial class Medium
 
     public string? Caption { get; set; }
 
+    public bool Rejected { get; set; }
+
     public virtual Athlete? Athlete { get; set; }
 
     public virtual ICollection<MediaComment> MediaComments { get; set; } = new List<MediaComment>();

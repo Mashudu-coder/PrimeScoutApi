@@ -54,6 +54,8 @@ public partial class PrimeScoutContext : DbContext
 
     public virtual DbSet<ScoutView> ScoutViews { get; set; }
 
+    public virtual DbSet<ScoutWatchlist> ScoutWatchlists { get; set; }
+
     public virtual DbSet<Team> Teams { get; set; }
 
     public virtual DbSet<TeamLeague> TeamLeagues { get; set; }
@@ -80,6 +82,7 @@ public partial class PrimeScoutContext : DbContext
 
             entity.Property(e => e.AthleteId).HasColumnName("AthleteID");
             entity.Property(e => e.CareerProgression).HasColumnType("text");
+            entity.Property(e => e.DominantSide).HasMaxLength(10);
             entity.Property(e => e.Name)
                 .HasMaxLength(100)
                 .IsUnicode(false);
@@ -458,10 +461,12 @@ public partial class PrimeScoutContext : DbContext
 
             entity.Property(e => e.OfferId).HasColumnName("OfferID");
             entity.Property(e => e.AthleteId).HasColumnName("AthleteID");
+            entity.Property(e => e.AttachmentUrl).HasMaxLength(500);
             entity.Property(e => e.DateResponded).HasColumnType("datetime");
             entity.Property(e => e.DateSent)
                 .HasDefaultValueSql("(getdate())")
                 .HasColumnType("datetime");
+            entity.Property(e => e.Location).HasMaxLength(200);
             entity.Property(e => e.OfferMessage)
                 .HasMaxLength(1000)
                 .IsUnicode(false);
@@ -470,6 +475,7 @@ public partial class PrimeScoutContext : DbContext
                 .HasMaxLength(20)
                 .IsUnicode(false)
                 .HasDefaultValue("Pending");
+            entity.Property(e => e.Title).HasMaxLength(200);
 
             entity.HasOne(d => d.Athlete).WithMany(p => p.RecruitmentOffers)
                 .HasForeignKey(d => d.AthleteId)
@@ -585,6 +591,32 @@ public partial class PrimeScoutContext : DbContext
             entity.HasOne(d => d.Scout).WithMany(p => p.ScoutViews)
                 .HasForeignKey(d => d.ScoutId)
                 .HasConstraintName("FK_ScoutView_Scout");
+        });
+
+        modelBuilder.Entity<ScoutWatchlist>(entity =>
+        {
+            entity.HasKey(e => e.ScoutWatchlistId).HasName("PK__ScoutWat__B1541E1CF7A05527");
+
+            entity.ToTable("ScoutWatchlist");
+
+            entity.HasIndex(e => new { e.ScoutId, e.AthleteId }, "UQ_ScoutWatchlist").IsUnique();
+
+            entity.Property(e => e.AthleteId).HasColumnName("AthleteID");
+            entity.Property(e => e.DateAdded)
+                .HasDefaultValueSql("(getdate())")
+                .HasColumnType("datetime");
+            entity.Property(e => e.ScoutId).HasColumnName("ScoutID");
+            entity.Property(e => e.Tag).HasMaxLength(30);
+
+            entity.HasOne(d => d.Athlete).WithMany(p => p.ScoutWatchlists)
+                .HasForeignKey(d => d.AthleteId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK__ScoutWatc__Athle__3A4CA8FD");
+
+            entity.HasOne(d => d.Scout).WithMany(p => p.ScoutWatchlists)
+                .HasForeignKey(d => d.ScoutId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK__ScoutWatc__Scout__395884C4");
         });
 
         modelBuilder.Entity<Team>(entity =>

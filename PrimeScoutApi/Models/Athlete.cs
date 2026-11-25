@@ -37,6 +37,8 @@ public partial class Athlete
 
     public bool Recommended { get; set; }
 
+    public string? DominantSide { get; set; }
+
     public virtual ICollection<Medium> Media { get; set; } = new List<Medium>();
 
     public virtual ICollection<MediaComment> MediaComments { get; set; } = new List<MediaComment>();
@@ -56,6 +58,8 @@ public partial class Athlete
     public virtual ICollection<ScoutFavorite> ScoutFavorites { get; set; } = new List<ScoutFavorite>();
 
     public virtual ICollection<ScoutView> ScoutViews { get; set; } = new List<ScoutView>();
+
+    public virtual ICollection<ScoutWatchlist> ScoutWatchlists { get; set; } = new List<ScoutWatchlist>();
 
     public virtual Team? Team { get; set; }
 

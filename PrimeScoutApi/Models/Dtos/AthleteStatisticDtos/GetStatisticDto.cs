@@ -16,5 +16,6 @@
         public DateOnly? MatchDate { get; set; }
         public string? OpponentTeam { get; set; }
         public string? MatchType { get; set; }
+        public bool Rejected { get; set; }
     }
 }

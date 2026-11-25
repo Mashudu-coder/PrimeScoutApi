@@ -87,7 +87,8 @@ namespace PrimeScoutApi.Controllers
                 MinutesPlayed = dto.MinutesPlayed,
                 MatchRating = dto.MatchRating,
                 Cards = dto.Cards,
-                Verified = false
+                Verified = false,
+                Rejected = false
             };
 
             _context.PlayerStatistics.Add(stat);
@@ -104,6 +105,7 @@ namespace PrimeScoutApi.Controllers
                 MatchRating = stat.MatchRating,
                 Cards = stat.Cards,
                 Verified = stat.Verified,
+                Rejected = stat.Rejected,
                 MatchDate = match.MatchDate,
                 OpponentTeam = match.OpponentTeam,
                 MatchType = match.MatchType
@@ -112,7 +114,7 @@ namespace PrimeScoutApi.Controllers
 
         //====================================================
         // GET: api/Athlete/me/statistics
-        // Athlete sees ALL their own stats — pending and verified
+        // Athlete sees ALL their own stats — pending, verified, and rejected
         //====================================================
         [Authorize(Roles = "Athlete")]
         [HttpGet("GetMyStats")]
@@ -135,6 +137,7 @@ namespace PrimeScoutApi.Controllers
                     MatchRating = s.MatchRating,
                     Cards = s.Cards,
                     Verified = s.Verified,
+                    Rejected = s.Rejected,
                     MatchDate = s.Match!.MatchDate,
                     OpponentTeam = s.Match!.OpponentTeam,
                     MatchType = s.Match!.MatchType
@@ -147,7 +150,10 @@ namespace PrimeScoutApi.Controllers
 
         //====================================================
         // GET: api/Coach/statistics/pending
-        // Coach views all pending (unverified) stats submitted by their team's athletes
+        // Coach views stats submitted by their team's athletes that are
+        // still awaiting a decision — explicitly excludes rejected ones,
+        // otherwise a rejected stat would keep reappearing here forever
+        // since "not yet verified" and "rejected" would look identical.
         //====================================================
         [Authorize(Roles = "Coach")]
         [HttpGet("GetAthleteStats/pending")]
@@ -162,7 +168,7 @@ namespace PrimeScoutApi.Controllers
                 return Ok(new List<GetStatisticDto>()); // no team yet -> nothing to show
 
             var pendingStats = await _context.PlayerStatistics
-                .Where(s => !s.Verified && s.Athlete!.TeamId == team.TeamId)
+                .Where(s => !s.Verified && !s.Rejected && s.Athlete!.TeamId == team.TeamId)
                 .Select(s => new GetStatisticDto
                 {
                     StatId = s.StatId,
@@ -174,6 +180,7 @@ namespace PrimeScoutApi.Controllers
                     MatchRating = s.MatchRating,
                     Cards = s.Cards,
                     Verified = s.Verified,
+                    Rejected = s.Rejected,
                     MatchDate = s.Match!.MatchDate,
                     OpponentTeam = s.Match!.OpponentTeam,
                     MatchType = s.Match!.MatchType
@@ -186,6 +193,11 @@ namespace PrimeScoutApi.Controllers
 
         //====================================================
         // PUT: api/Coach/VerifyAthleteStats/{id}
+        // Handles BOTH accept and reject through the same dto.Verified
+        // flag — same pattern already used for media verification.
+        // dto.Verified == true  -> accepted, counts as real verified stats
+        // dto.Verified == false -> rejected, permanently excluded from
+        //                          the pending list (won't reappear)
         //====================================================
         [Authorize(Roles = "Coach")]
         [HttpPut("VerifyAthleteStats/{id}")]
@@ -210,6 +222,7 @@ namespace PrimeScoutApi.Controllers
                 return Forbid("You can only verify statistics from athletes on your own team.");
 
             stat.Verified = dto.Verified;
+            stat.Rejected = !dto.Verified;
             await _context.SaveChangesAsync();
 
             if (stat.Athlete?.UserId is not null)
@@ -250,6 +263,7 @@ namespace PrimeScoutApi.Controllers
                         MinutesPlayed = s.MinutesPlayed,
                         MatchRating = s.MatchRating,
                         Verified = s.Verified,
+                        Rejected = s.Rejected,
                         MatchDate = m.MatchDate,
                         OpponentTeam = m.OpponentTeam,
                         MatchType = m.MatchType

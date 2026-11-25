@@ -1,16 +1,98 @@
 ﻿using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using PrimeScoutApi.Models.Dtos.CompetitionDtos;
-using PrimeScoutApi.Models.Dtos.FixtureDtos;
-using PrimeScoutApi.Models.Dtos.LeagueAdminDtos;
 using PrimeScoutAPIs.Data;
 using PrimeScoutAPIs.Models;
 using System.Security.Claims;
 
 namespace PrimeScoutApi.Controllers
 {
+    public class LeagueAdminDto
+    {
+        public int LeagueAdminId { get; set; }
+        public int? UserId { get; set; }
+        public string? Name { get; set; }
+        public string? Organization { get; set; }
+    }
+
+    public class UpdateLeagueAdminDto
+    {
+        public string? Name { get; set; }
+        public string? Organization { get; set; }
+    }
+
+    // External shape stays "Competition"-named — this is what the
+    // frontend already expects. Internally it's backed by League.
+    public class CompetitionDto
+    {
+        public int CompetitionId { get; set; }
+        public string? CompetitionName { get; set; }
+        public string? StartDate { get; set; } // "YYYY-MM-DD" string over the wire
+        public string? Venue { get; set; }
+        public DateTime? CreatedDate { get; set; }
+        public int TeamsJoinedCount { get; set; }
+        public bool ScheduleGenerated { get; set; }
+    }
+
+    public class AddCompetitionDto
+    {
+        public required string CompetitionName { get; set; }
+        public string? StartDate { get; set; } // must be "YYYY-MM-DD" if provided
+        public string? Venue { get; set; }
+    }
+
+    public class JoinedTeamDto
+    {
+        public int TeamId { get; set; }
+        public string? TeamName { get; set; }
+        public string? CoachName { get; set; }
+        public DateTime DateJoined { get; set; }
+    }
+
+    public class FixtureDto
+    {
+        public int MatchId { get; set; }
+        public int CompetitionId { get; set; }
+        public int HomeTeamId { get; set; }
+        public string? HomeTeamName { get; set; }
+        public int AwayTeamId { get; set; }
+        public string? AwayTeamName { get; set; }
+        public string? MatchDate { get; set; } // "YYYY-MM-DD" string over the wire
+        public int? HomeScore { get; set; }
+        public int? AwayScore { get; set; }
+        public string? FixtureStatus { get; set; }
+    }
+
+    public class SetFixtureResultDto
+    {
+        public int HomeScore { get; set; }
+        public int AwayScore { get; set; }
+    }
+
+    public class SetFixtureDateDto
+    {
+        public string? MatchDate { get; set; } // must be "YYYY-MM-DD"
+    }
+
+    public class SetStartDateDto
+    {
+        public required string StartDate { get; set; } // must be "YYYY-MM-DD"
+    }
+
+    public class StandingsRowDto
+    {
+        public int TeamId { get; set; }
+        public string? TeamName { get; set; }
+        public int Played { get; set; }
+        public int Won { get; set; }
+        public int Drawn { get; set; }
+        public int Lost { get; set; }
+        public int GoalsFor { get; set; }
+        public int GoalsAgainst { get; set; }
+        public int GoalDifference { get; set; }
+        public int Points { get; set; }
+    }
+
     [Route("api/[controller]")]
     [ApiController]
     public class LeagueAdminController : ControllerBase
@@ -59,6 +141,9 @@ namespace PrimeScoutApi.Controllers
             });
         }
 
+        //====================================================
+        // PUT: api/LeagueAdmin/me
+        //====================================================
         [Authorize(Roles = "LeagueAdmin")]
         [HttpPut("me")]
         public async Task<IActionResult> UpdateMe(UpdateLeagueAdminDto dto)
@@ -74,6 +159,9 @@ namespace PrimeScoutApi.Controllers
             return NoContent();
         }
 
+        //====================================================
+        // POST: api/LeagueAdmin/CreateCompetition
+        //====================================================
         [Authorize(Roles = "LeagueAdmin")]
         [HttpPost("CreateCompetition")]
         public async Task<ActionResult<CompetitionDto>> CreateCompetition(AddCompetitionDto dto)
@@ -109,6 +197,49 @@ namespace PrimeScoutApi.Controllers
                 CreatedDate = league.CreatedDate,
                 TeamsJoinedCount = 0,
                 ScheduleGenerated = false
+            });
+        }
+
+        //====================================================
+        // PUT: api/LeagueAdmin/competitions/{id}/start-date
+        // Sets (or changes) a competition's start date — needed before a
+        // schedule can be generated, since the round-robin generator uses
+        // it to space out each round's fixture date. Lets an admin who
+        // created the competition without one go back and add it.
+        //====================================================
+        [Authorize(Roles = "LeagueAdmin")]
+        [HttpPut("competitions/{id}/start-date")]
+        public async Task<ActionResult<CompetitionDto>> SetStartDate(int id, SetStartDateDto dto)
+        {
+            var admin = await GetCurrentLeagueAdminAsync();
+            if (admin is null)
+                return NotFound("League Admin profile not found.");
+
+            var league = await _context.Leagues
+                .FirstOrDefaultAsync(l => l.LeagueId == id && l.LeagueAdminId == admin.LeagueAdminId);
+
+            if (league is null)
+                return NotFound("Competition not found.");
+
+            var parsedDate = ParseDateOrNull(dto.StartDate);
+            if (parsedDate is null)
+                return BadRequest("Start date must be in YYYY-MM-DD format.");
+
+            league.StartDate = parsedDate;
+            await _context.SaveChangesAsync();
+
+            var teamsJoinedCount = await _context.TeamLeagues.CountAsync(tl => tl.LeagueId == league.LeagueId);
+            var scheduleGenerated = await _context.Matches.AnyAsync(m => m.LeagueId == league.LeagueId);
+
+            return Ok(new CompetitionDto
+            {
+                CompetitionId = league.LeagueId,
+                CompetitionName = league.Name,
+                StartDate = league.StartDate?.ToString("yyyy-MM-dd"),
+                Venue = league.Venue,
+                CreatedDate = league.CreatedDate,
+                TeamsJoinedCount = teamsJoinedCount,
+                ScheduleGenerated = scheduleGenerated
             });
         }
 
@@ -149,7 +280,43 @@ namespace PrimeScoutApi.Controllers
             return Ok(result);
         }
 
+        //====================================================
+        // GET: api/LeagueAdmin/competitions/{id}/teams
+        //====================================================
+        [Authorize(Roles = "LeagueAdmin")]
+        [HttpGet("competitions/{id}/teams")]
+        public async Task<ActionResult<List<JoinedTeamDto>>> GetJoinedTeams(int id)
+        {
+            var admin = await GetCurrentLeagueAdminAsync();
+            if (admin is null)
+                return NotFound("League Admin profile not found.");
 
+            var league = await _context.Leagues
+                .FirstOrDefaultAsync(l => l.LeagueId == id && l.LeagueAdminId == admin.LeagueAdminId);
+
+            if (league is null)
+                return NotFound("Competition not found.");
+
+            var joinedTeams = await _context.TeamLeagues
+                .Where(tl => tl.LeagueId == id)
+                .Join(_context.Teams,
+                    tl => tl.TeamId,
+                    t => t.TeamId,
+                    (tl, t) => new { tl, t })
+                .Join(_context.Coaches,
+                    x => x.t.CoachId,
+                    coach => coach.CoachId,
+                    (x, coach) => new JoinedTeamDto
+                    {
+                        TeamId = x.t.TeamId,
+                        TeamName = x.t.TeamName,
+                        CoachName = coach.Name,
+                        DateJoined = x.tl.DateJoined
+                    })
+                .ToListAsync();
+
+            return Ok(joinedTeams);
+        }
 
         //====================================================
         // POST: api/LeagueAdmin/competitions/{id}/generate-schedule
@@ -180,26 +347,69 @@ namespace PrimeScoutApi.Controllers
             if (teamIds.Count < 2)
                 return BadRequest("At least 2 teams need to join before a schedule can be generated.");
 
-            var newFixtures = new List<Match>();
-            for (int i = 0; i < teamIds.Count; i++)
-            {
-                for (int j = i + 1; j < teamIds.Count; j++)
-                {
-                    newFixtures.Add(new Match
-                    {
-                        LeagueId = id,
-                        HomeTeamId = teamIds[i],
-                        AwayTeamId = teamIds[j],
-                        FixtureStatus = "Scheduled",
-                        MatchType = "League"
-                    });
-                }
-            }
+            if (league.StartDate is null)
+                return BadRequest("Set a start date for this competition before generating the schedule — it's used to space out the fixture dates.");
+
+            var newFixtures = BuildRoundRobinFixtures(id, teamIds, league.StartDate.Value);
 
             _context.Matches.AddRange(newFixtures);
             await _context.SaveChangesAsync();
 
             return Ok(await BuildFixtureDtosAsync(id));
+        }
+
+        // Circle-method round robin: fixes team[0] and rotates everyone
+        // else around it each round, so every team plays exactly once per
+        // round (one "bye" per round if the team count is odd) instead of
+        // the naive i-vs-j pairing that never grouped matches into rounds
+        // or gave them dates at all. Round 1 lands on the competition's
+        // start date, and each following round is one week later.
+        private static List<Match> BuildRoundRobinFixtures(int leagueId, List<int> teamIds, DateOnly startDate)
+        {
+            var rotation = new List<int?>(teamIds.Select(t => (int?)t));
+            bool hasBye = rotation.Count % 2 != 0;
+            if (hasBye)
+                rotation.Add(null); // placeholder so every round has a partner for everyone
+
+            int teamCount = rotation.Count;
+            int roundsCount = teamCount - 1;
+            var fixtures = new List<Match>();
+
+            for (int round = 0; round < roundsCount; round++)
+            {
+                var roundDate = startDate.AddDays(round * 7);
+
+                for (int i = 0; i < teamCount / 2; i++)
+                {
+                    var teamA = rotation[i];
+                    var teamB = rotation[teamCount - 1 - i];
+
+                    if (teamA is null || teamB is null)
+                        continue; // one of these is the bye slot this round
+
+                    // Alternate home/away across rounds so the same team
+                    // isn't always "home" in this pairing.
+                    var (homeId, awayId) = round % 2 == 0 ? (teamA.Value, teamB.Value) : (teamB.Value, teamA.Value);
+
+                    fixtures.Add(new Match
+                    {
+                        LeagueId = leagueId,
+                        HomeTeamId = homeId,
+                        AwayTeamId = awayId,
+                        MatchDate = roundDate,
+                        FixtureStatus = "Scheduled",
+                        MatchType = "League"
+                    });
+                }
+
+                // Rotate everyone except the fixed first slot.
+                var last = rotation[teamCount - 1];
+                for (int i = teamCount - 1; i > 1; i--)
+                    rotation[i] = rotation[i - 1];
+                rotation[1] = last;
+            }
+
+            return fixtures;
         }
 
         //====================================================
@@ -250,7 +460,7 @@ namespace PrimeScoutApi.Controllers
         //====================================================
         [Authorize(Roles = "LeagueAdmin")]
         [HttpPut("fixtures/{matchId}/result")]
-        public async Task<IActionResult> SetFixtureResult(int matchId, SetFixtureResultsDto dto)
+        public async Task<IActionResult> SetFixtureResult(int matchId, SetFixtureResultDto dto)
         {
             var admin = await GetCurrentLeagueAdminAsync();
             if (admin is null)
@@ -272,7 +482,7 @@ namespace PrimeScoutApi.Controllers
         //====================================================
         [Authorize(Roles = "LeagueAdmin")]
         [HttpGet("competitions/{id}/standings")]
-        public async Task<ActionResult<List<StandingRowsDto>>> GetStandings(int id)
+        public async Task<ActionResult<List<StandingsRowDto>>> GetStandings(int id)
         {
             var admin = await GetCurrentLeagueAdminAsync();
             if (admin is null)
@@ -325,7 +535,7 @@ namespace PrimeScoutApi.Controllers
             }).ToList();
         }
 
-        private async Task<List<StandingRowsDto>> BuildStandingsAsync(int leagueId)
+        private async Task<List<StandingsRowDto>> BuildStandingsAsync(int leagueId)
         {
             var teamIds = await _context.TeamLeagues
                 .Where(tl => tl.LeagueId == leagueId)
@@ -340,7 +550,7 @@ namespace PrimeScoutApi.Controllers
                 .Where(m => m.LeagueId == leagueId && m.FixtureStatus == "Completed")
                 .ToListAsync();
 
-            var rows = teamIds.ToDictionary(tid => tid, tid => new StandingRowsDto
+            var rows = teamIds.ToDictionary(tid => tid, tid => new StandingsRowDto
             {
                 TeamId = tid,
                 TeamName = teamNames.ContainsKey(tid) ? teamNames[tid] : "Unknown"
@@ -417,43 +627,5 @@ namespace PrimeScoutApi.Controllers
 
             return NoContent();
         }
-    
-
-            //====================================================
-        // GET: api/LeagueAdmin/competitions/{id}/teams
-        //====================================================
-        [Authorize(Roles = "LeagueAdmin")]
-        [HttpGet("competitions/{id}/teams")]
-        public async Task<ActionResult<List<JoinedTeamDto>>> GetJoinedTeams(int id)
-        {
-            var admin = await GetCurrentLeagueAdminAsync();
-            if (admin is null)
-                return NotFound("League Admin profile not found.");
-
-            var league = await _context.Leagues
-                .FirstOrDefaultAsync(l => l.LeagueId == id && l.LeagueAdminId == admin.LeagueAdminId);
-
-            if (league is null)
-                return NotFound("Competition not found.");
-
-            var joinedTeams = await _context.TeamLeagues
-                .Where(tl => tl.LeagueId == id)
-                .Join(_context.Teams,
-                    tl => tl.TeamId,
-                    t => t.TeamId,
-                    (tl, t) => new { tl, t })
-                .Join(_context.Coaches,
-                    x => x.t.CoachId,
-                    coach => coach.CoachId,
-                    (x, coach) => new JoinedTeamDto
-                    {
-                        TeamId = x.t.TeamId,
-                        TeamName = x.t.TeamName,
-                        CoachName = coach.Name,
-                        DateJoined = x.tl.DateJoined
-                    })
-                .ToListAsync();
-
-            return Ok(joinedTeams);
-        }
-    } }
+    }
+}

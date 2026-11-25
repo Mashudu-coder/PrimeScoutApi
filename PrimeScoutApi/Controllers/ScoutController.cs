@@ -380,7 +380,10 @@ namespace PrimeScoutApi.Controllers
             {
                 ScoutId = scout.ScoutId,
                 AthleteId = athleteId,
-                OfferMessage = dto.OfferMessage,
+                Title = dto.Title,
+                EventDate = dto.EventDate,
+                Location = dto.Location,
+                AttachmentUrl = dto.AttachmentUrl,
                 Status = "Pending",
                 RequiresParentConsent = requiresConsent,
                 ParentApproved = requiresConsent ? (bool?)null : true,
@@ -394,13 +397,239 @@ namespace PrimeScoutApi.Controllers
             {
                 await _notificationService.CreateAsync(
                     athlete.UserId.Value,
-                    "Recruitment Offer",
-                    $"{scout.Name} sent you a recruitment offer.",
+                    "New Offer!",
+                    $"{scout.Name} just sent you a recruitment offer. Tap to view details.",
                     "RecruitmentOffer",
                     offer.OfferId);
             }
 
             return Ok();
         }
+
+        //====================================================
+        // GET: api/Scout/watchlist
+        // The current scout's full shortlist, with any tags assigned
+        //====================================================
+        [Authorize(Roles = "Scout")]
+        [HttpGet("watchlist")]
+        public async Task<ActionResult<List<WatchlistEntryDto>>> GetWatchlist()
+        {
+            var scout = await GetCurrentScoutAsync();
+            if (scout is null)
+                return NotFound("Scout profile not found.");
+
+            var entries = await _context.ScoutWatchlists
+                .Include(w => w.Athlete)
+                .Where(w => w.ScoutId == scout.ScoutId)
+                .OrderByDescending(w => w.DateAdded)
+                .Select(w => new WatchlistEntryDto
+                {
+                    AthleteId = w.AthleteId,
+                    AthleteName = w.Athlete!.Name,
+                    AthleteProfilePhoto = w.Athlete.ProfilePhoto,
+                    Position = w.Athlete.Position,
+                    Tag = w.Tag,
+                    DateAdded = w.DateAdded
+                })
+                .ToListAsync();
+
+            return Ok(entries);
+        }
+
+        //====================================================
+        // POST: api/Scout/watchlist/{athleteId}
+        // Adds an athlete to the scout's shortlist
+        //====================================================
+        [Authorize(Roles = "Scout")]
+        [HttpPost("watchlist/{athleteId}")]
+        public async Task<IActionResult> AddToWatchlist(int athleteId)
+        {
+            var scout = await GetCurrentScoutAsync();
+            if (scout is null)
+                return NotFound("Scout profile not found.");
+
+            bool athleteExists = await _context.Athletes.AnyAsync(a => a.AthleteId == athleteId);
+            if (!athleteExists)
+                return NotFound("Athlete not found.");
+
+            bool alreadyShortlisted = await _context.ScoutWatchlists
+                .AnyAsync(w => w.ScoutId == scout.ScoutId && w.AthleteId == athleteId);
+            if (alreadyShortlisted)
+                return NoContent(); // already there — treat as success, no duplicate error needed
+
+            _context.ScoutWatchlists.Add(new ScoutWatchlist
+            {
+                ScoutId = scout.ScoutId,
+                AthleteId = athleteId,
+                DateAdded = DateTime.UtcNow
+            });
+
+            await _context.SaveChangesAsync();
+            return NoContent();
+        }
+
+        //====================================================
+        // DELETE: api/Scout/watchlist/{athleteId}
+        // Removes an athlete from the scout's shortlist
+        //====================================================
+        [Authorize(Roles = "Scout")]
+        [HttpDelete("watchlist/{athleteId}")]
+        public async Task<IActionResult> RemoveFromWatchlist(int athleteId)
+        {
+            var scout = await GetCurrentScoutAsync();
+            if (scout is null)
+                return NotFound("Scout profile not found.");
+
+            var entry = await _context.ScoutWatchlists
+                .FirstOrDefaultAsync(w => w.ScoutId == scout.ScoutId && w.AthleteId == athleteId);
+            if (entry is null)
+                return NotFound("This athlete is not on your watchlist.");
+
+            _context.ScoutWatchlists.Remove(entry);
+            await _context.SaveChangesAsync();
+            return NoContent();
+        }
+
+        //====================================================
+        // PUT: api/Scout/watchlist/{athleteId}/tag
+        // Assigns (or clears, if Tag is null) a quick tag on an
+        // already-shortlisted athlete — used by the long-press tag menu
+        //====================================================
+        [Authorize(Roles = "Scout")]
+        [HttpPut("watchlist/{athleteId}/tag")]
+        public async Task<IActionResult> AssignTag(int athleteId, AssignTagDto dto)
+        {
+            var scout = await GetCurrentScoutAsync();
+            if (scout is null)
+                return NotFound("Scout profile not found.");
+
+            var entry = await _context.ScoutWatchlists
+                .FirstOrDefaultAsync(w => w.ScoutId == scout.ScoutId && w.AthleteId == athleteId);
+            if (entry is null)
+                return NotFound("This athlete is not on your watchlist. Shortlist them first.");
+
+            entry.Tag = dto.Tag;
+            await _context.SaveChangesAsync();
+            return NoContent();
+        }
+
+        //====================================================
+        // GET: api/Scout/scouted
+        // Full list of athletes this scout has viewed (distinct),
+        // most recently viewed first
+        //====================================================
+        [Authorize(Roles = "Scout")]
+        [HttpGet("scouted")]
+        public async Task<ActionResult<List<DiscoverAthleteDto>>> GetScoutedAthletes()
+        {
+            var scout = await GetCurrentScoutAsync();
+            if (scout is null)
+                return NotFound("Scout profile not found.");
+
+            var athleteIdsByLastView = await _context.ScoutViews
+                .Where(v => v.ScoutId == scout.ScoutId)
+                .GroupBy(v => v.AthleteId)
+                .Select(g => new { AthleteId = g.Key, LastViewed = g.Max(v => v.ViewedDate) })
+                .OrderByDescending(x => x.LastViewed)
+                .ToListAsync();
+
+            var athleteIds = athleteIdsByLastView.Select(x => x.AthleteId).ToList();
+
+            var athletes = await _context.Athletes
+                .Where(a => athleteIds.Contains(a.AthleteId))
+                .ToListAsync();
+
+            var myFavoriteIds = await _context.ScoutFavorites
+                .Where(f => f.ScoutId == scout.ScoutId)
+                .Select(f => f.AthleteId)
+                .ToListAsync();
+
+            var results = new List<DiscoverAthleteDto>();
+            foreach (var athlete in athletes)
+            {
+                var verifiedRatings = await _context.PlayerStatistics
+                    .Where(s => s.AthleteId == athlete.AthleteId && s.Verified && s.MatchRating != null)
+                    .Select(s => s.MatchRating!.Value)
+                    .ToListAsync();
+
+                double? avgRating = verifiedRatings.Count > 0 ? (double)verifiedRatings.Average() : null;
+
+                results.Add(new DiscoverAthleteDto
+                {
+                    AthleteId = athlete.AthleteId,
+                    Name = athlete.Name,
+                    Sport = athlete.Sport,
+                    Position = athlete.Position,
+                    Region = athlete.Region,
+                    ProfilePhoto = athlete.ProfilePhoto,
+                    Verified = athlete.Verified,
+                    AverageRating = avgRating.HasValue ? Math.Round(avgRating.Value, 1) : null,
+                    TopRated = avgRating.HasValue && avgRating.Value >= 8.5,
+                    IsFavorited = myFavoriteIds.Contains(athlete.AthleteId)
+                });
+            }
+
+            // preserve the most-recently-viewed-first order from athleteIds
+            var ordered = athleteIds
+                .Select(id => results.FirstOrDefault(r => r.AthleteId == id))
+                .Where(r => r != null)
+                .ToList();
+
+            return Ok(ordered);
+        }
+
+        //====================================================
+        // GET: api/Scout/recruited
+        // Athletes whose recruitment offer from this scout has been
+        // genuinely accepted — not just sent. An offer only reaches
+        // "Accepted" once the athlete (and, for minors, their parent
+        // too) has actually said yes.
+        //====================================================
+        [Authorize(Roles = "Scout")]
+        [HttpGet("recruited")]
+        public async Task<ActionResult<List<DiscoverAthleteDto>>> GetRecruitedAthletes()
+        {
+            var scout = await GetCurrentScoutAsync();
+            if (scout is null)
+                return NotFound("Scout profile not found.");
+
+            var acceptedAthleteIds = await _context.RecruitmentOffers
+                .Where(o => o.ScoutId == scout.ScoutId && o.Status == "Accepted")
+                .Select(o => o.AthleteId)
+                .Distinct()
+                .ToListAsync();
+
+            var athletes = await _context.Athletes
+                .Where(a => acceptedAthleteIds.Contains(a.AthleteId))
+                .ToListAsync();
+
+            var results = new List<DiscoverAthleteDto>();
+            foreach (var athlete in athletes)
+            {
+                var verifiedRatings = await _context.PlayerStatistics
+                    .Where(s => s.AthleteId == athlete.AthleteId && s.Verified && s.MatchRating != null)
+                    .Select(s => s.MatchRating!.Value)
+                    .ToListAsync();
+
+                double? avgRating = verifiedRatings.Count > 0 ? (double)verifiedRatings.Average() : null;
+
+                results.Add(new DiscoverAthleteDto
+                {
+                    AthleteId = athlete.AthleteId,
+                    Name = athlete.Name,
+                    Sport = athlete.Sport,
+                    Position = athlete.Position,
+                    Region = athlete.Region,
+                    ProfilePhoto = athlete.ProfilePhoto,
+                    Verified = athlete.Verified,
+                    AverageRating = avgRating.HasValue ? Math.Round(avgRating.Value, 1) : null,
+                    TopRated = avgRating.HasValue && avgRating.Value >= 8.5,
+                    IsFavorited = false
+                });
+            }
+
+            return Ok(results);
+        }
+
     }
 }

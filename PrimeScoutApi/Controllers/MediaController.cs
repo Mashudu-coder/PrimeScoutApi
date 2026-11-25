@@ -42,6 +42,15 @@ namespace PrimeScoutApi.Controllers
             return await _context.Coaches.FirstOrDefaultAsync(c => c.UserId == userId);
         }
 
+        private async Task<Scout?> GetCurrentScoutAsync()
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (userIdClaim is null || !int.TryParse(userIdClaim, out var userId))
+                return null;
+
+            return await _context.Scouts.FirstOrDefaultAsync(s => s.UserId == userId);
+        }
+
         private static readonly string[] ValidFileTypes = { "Photo", "Video" };
 
 
@@ -63,6 +72,7 @@ namespace PrimeScoutApi.Controllers
                 Caption = m.Caption,
                 UploadDate = m.UploadDate,
                 Verified = m.Verified,
+                Rejected = m.Rejected,
                 LikeCount = m.MediaLikes.Count,
                 CommentCount = m.MediaComments.Count,
                 LikedByMe = currentAthleteId != null && m.MediaLikes.Any(l => l.AthleteId == currentAthleteId)
@@ -87,6 +97,17 @@ namespace PrimeScoutApi.Controllers
             if (string.IsNullOrWhiteSpace(dto.FileUrl))
                 return BadRequest("FileUrl is required.");
 
+            // Server-side safety net matching the client-side check in
+            // Upload.js — the frontend already rejects oversized videos
+            // before uploading, but this guards against anyone bypassing
+            // the app entirely and calling the API directly.
+            const long maxVideoFileSizeBytes = 50L * 1024 * 1024; // 50MB
+            if (dto.FileType == "Video" && dto.FileSize is not null && dto.FileSize > maxVideoFileSizeBytes)
+            {
+                double sizeMb = dto.FileSize.Value / (1024.0 * 1024.0);
+                return BadRequest($"Video is too large ({sizeMb:F1}MB). Maximum allowed size is 50MB.");
+            }
+
             var media = new Medium
             {
                 AthleteId = athlete.AthleteId,
@@ -95,7 +116,8 @@ namespace PrimeScoutApi.Controllers
                 FileSize = dto.FileSize,
                 Caption = dto.Caption,
                 UploadDate = DateTime.UtcNow,
-                Verified = dto.FileType == "Photo" // photos post immediately, videos wait for Coach
+                Verified = dto.FileType == "Photo", // photos post immediately, videos wait for Coach
+                Rejected = false
             };
 
             _context.Media.Add(media);
@@ -324,7 +346,10 @@ namespace PrimeScoutApi.Controllers
 
         //====================================================
         // GET: api/Media/pending
-        // Coach views videos from their team's athletes awaiting verification
+        // Coach views videos from their team's athletes still awaiting a
+        // decision — explicitly excludes rejected ones, otherwise a
+        // rejected video would keep reappearing here forever, since
+        // "not yet verified" and "rejected" would both just be false.
         //====================================================
         [Authorize(Roles = "Coach")]
         [HttpGet("pending")]
@@ -338,6 +363,7 @@ namespace PrimeScoutApi.Controllers
                 .Include(m => m.Athlete)
                 .Where(m => m.FileType == "Video"
                          && m.Verified == false
+                         && m.Rejected == false
                          && m.Athlete != null
                          && m.Athlete.Team != null
                          && m.Athlete.Team.CoachId == coach.CoachId)
@@ -372,6 +398,7 @@ namespace PrimeScoutApi.Controllers
                 return Forbid("You can only verify media from athletes on your own team.");
 
             media.Verified = dto.Approve;
+            media.Rejected = !dto.Approve;
             media.VerifiedByCoachId = coach.CoachId;
 
             await _context.SaveChangesAsync();
@@ -425,5 +452,58 @@ namespace PrimeScoutApi.Controllers
 
             return Ok(media);
         }
+
+        //====================================================
+        // GET: api/Media/ScoutFeed
+        // Every verified highlight video platform-wide, for the scout's
+        // swipeable feed. No team scoping, no sport filtering — genuinely
+        // everything, shuffled client-side by the frontend. Includes the
+        // extra athlete fields (recommended, birth year, region, dominant
+        // side, and whether the calling scout has already shortlisted
+        // them) that only this feed actually needs.
+        //====================================================
+        [Authorize(Roles = "Scout")]
+        [HttpGet("ScoutFeed")]
+        public async Task<ActionResult<List<ScoutFeedVideoDto>>> GetScoutFeed()
+        {
+            var scout = await GetCurrentScoutAsync();
+            if (scout is null)
+                return NotFound("Scout profile not found.");
+
+            var shortlistedIds = await _context.ScoutWatchlists
+                .Where(w => w.ScoutId == scout.ScoutId)
+                .Select(w => w.AthleteId)
+                .ToListAsync();
+
+            var videos = await _context.Media
+                .Include(m => m.Athlete)
+                .Where(m => m.FileType == "Video" && m.Verified == true && m.Athlete != null)
+                .Select(m => new ScoutFeedVideoDto
+                {
+                    MediaId = m.MediaId,
+                    AthleteId = m.AthleteId ?? 0,
+                    AthleteName = m.Athlete!.Name,
+                    AthleteProfilePhoto = m.Athlete.ProfilePhoto,
+                    AthleteVerified = m.Athlete.Verified == true,
+                    Recommended = m.Athlete.Recommended == true,
+                    Position = m.Athlete.Position,
+                    BirthYear = m.Athlete.DateOfBirth.HasValue ? m.Athlete.DateOfBirth.Value.Year : (int?)null,
+                    Region = m.Athlete.Region,
+                    DominantSide = m.Athlete.DominantSide,
+                    FileUrl = m.FileUrl,
+                    Caption = m.Caption,
+                    UploadDate = m.UploadDate ?? DateTime.MinValue
+                })
+                .OrderByDescending(v => v.UploadDate)
+                .ToListAsync();
+
+            foreach (var v in videos)
+            {
+                v.IsShortlisted = shortlistedIds.Contains(v.AthleteId);
+            }
+
+            return Ok(videos);
+        }
+
     }
 }

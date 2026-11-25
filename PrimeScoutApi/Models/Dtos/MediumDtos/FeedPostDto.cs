@@ -18,5 +18,6 @@
         public int LikeCount { get; set; }
         public int CommentCount { get; set; }
         public bool LikedByMe { get; set; }
+        public bool Rejected { get; set;  }
     }
 }

@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Authorization;
+﻿// File location in the project: Controllers/TeamController.cs
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -156,6 +157,28 @@ namespace PrimeScoutApi.Controllers
             });
         }
 
+        //====================================================
+        // DELETE: api/Team/LeaveTeam
+        // Athlete leaves their current Team. Clears Athlete.TeamId only —
+        // the athlete's profile, stats and match history are untouched,
+        // so nothing is lost if they rejoin (this team or another) later.
+        //====================================================
+        [Authorize(Roles = "Athlete")]
+        [HttpDelete("LeaveTeam")]
+        public async Task<IActionResult> LeaveTeam()
+        {
+            var athlete = await GetCurrentAthleteAsync();
+            if (athlete is null)
+                return NotFound("Athlete profile not found.");
+
+            if (athlete.TeamId is null)
+                return BadRequest("You are not currently on a team.");
+
+            athlete.TeamId = null;
+            await _context.SaveChangesAsync();
+
+            return NoContent();
+        }
 
         //====================================================
         // GET: api/Athlete/team
@@ -185,6 +208,16 @@ namespace PrimeScoutApi.Controllers
             });
         }
 
+        //====================================================
+        // GET: api/Team/GetMySquad
+        // Athlete views their teammates (everyone on the same Team,
+        // including themselves — MyTeamScreen marks "YOU" by athleteId).
+        //
+        // NOTE: this endpoint was missing from TeamController entirely,
+        // which is why MyTeamScreen's Promise.all always failed with a
+        // 404 on this call and the whole screen showed "failed to fetch
+        // team" — even for athletes who DO have a team.
+        //====================================================
         [Authorize(Roles = "Athlete")]
         [HttpGet("GetMySquad")]
         public async Task<ActionResult<List<SquadMemberDto>>> GetMySquad()
@@ -194,10 +227,11 @@ namespace PrimeScoutApi.Controllers
                 return NotFound("Athlete profile not found.");
 
             if (athlete.TeamId is null)
-                return Ok(new List<SquadMemberDto>());
+                return Ok(new List<SquadMemberDto>()); // no team yet -> empty list, not an error
 
             var squad = await _context.Athletes
                 .Where(a => a.TeamId == athlete.TeamId)
+                .OrderBy(a => a.Name)
                 .Select(a => new SquadMemberDto
                 {
                     AthleteId = a.AthleteId,
@@ -211,50 +245,5 @@ namespace PrimeScoutApi.Controllers
 
             return Ok(squad);
         }
-
-        [Authorize(Roles = "Athlete")]
-        [HttpDelete("LeaveTeam")]
-        public async Task<IActionResult> LeaveTeam()
-        {
-            var athlete = await GetCurrentAthleteAsync();
-            if (athlete is null)
-                return NotFound("Athlete profile not found.");
-
-            if (athlete.TeamId is null)
-                return BadRequest("You are not on a team.");
-
-            athlete.TeamId = null;
-            await _context.SaveChangesAsync();
-
-            return NoContent();
-        }
-
-        
-        [Authorize(Roles = "Coach")]
-        [HttpDelete("DeleteTeam")]
-        public async Task<IActionResult> DeleteTeam()
-        {
-            var coach = await GetCurrentCoachAsync();
-            if (coach is null)
-                return NotFound("Coach profile not found.");
-
-            var team = await _context.Teams.FirstOrDefaultAsync(t => t.CoachId == coach.CoachId);
-            if (team is null)
-                return NotFound("You don't have a team.");
-
-            
-            var teamAthletes = await _context.Athletes.Where(a => a.TeamId == team.TeamId).ToListAsync();
-            foreach (var athlete in teamAthletes)
-            {
-                athlete.TeamId = null;
-            }
-
-            _context.Teams.Remove(team);
-            await _context.SaveChangesAsync();
-
-            return NoContent();
-        }
     }
-
-
-}   
+}

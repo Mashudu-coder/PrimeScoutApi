@@ -29,5 +29,7 @@ public partial class Scout
 
     public virtual ICollection<ScoutView> ScoutViews { get; set; } = new List<ScoutView>();
 
+    public virtual ICollection<ScoutWatchlist> ScoutWatchlists { get; set; } = new List<ScoutWatchlist>();
+
     public virtual User? User { get; set; }
 }

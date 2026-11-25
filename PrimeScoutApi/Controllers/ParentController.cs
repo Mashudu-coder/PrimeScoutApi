@@ -130,7 +130,9 @@ namespace PrimeScoutApi.Controllers
 
         //====================================================
         // GET: api/Parent/children/{athleteId}/consent-requests
-        // Pending recruitment offers requiring this parent's approval
+        // Pending recruitment offers requiring this parent's approval —
+        // the parent is the decision-maker for a minor's offers, same
+        // as the existing signup-consent pattern elsewhere in the app.
         //====================================================
         [Authorize(Roles = "Parent")]
         [HttpGet("children/{athleteId}/consent-requests")]
@@ -156,7 +158,10 @@ namespace PrimeScoutApi.Controllers
                     AthleteName = child.Name,
                     ScoutName = o.Scout.Name,
                     ScoutOrganization = o.Scout.Organization,
-                    OfferMessage = o.OfferMessage,
+                    Title = o.Title,
+                    EventDate = o.EventDate,
+                    Location = o.Location,
+                    AttachmentUrl = o.AttachmentUrl,
                     DateSent = o.DateSent,
                     ParentApproved = o.ParentApproved
                 })
@@ -166,7 +171,8 @@ namespace PrimeScoutApi.Controllers
 
         //====================================================
         // PUT: api/Parent/consent-requests/{offerId}
-        // Parent approves or rejects a recruitment offer for their child
+        // Parent approves or rejects a recruitment offer for their
+        // child — this is the actual decision for a minor's offer.
         //====================================================
         [Authorize(Roles = "Parent")]
         [HttpPut("consent-requests/{offerId}")]
@@ -177,6 +183,7 @@ namespace PrimeScoutApi.Controllers
                 return NotFound("Parent profile not found.");
             var offer = await _context.RecruitmentOffers
                 .Include(o => o.Athlete)
+                .Include(o => o.Scout)
                 .FirstOrDefaultAsync(o => o.OfferId == offerId);
             if (offer is null)
                 return NotFound("Consent request not found.");
@@ -184,11 +191,29 @@ namespace PrimeScoutApi.Controllers
                 return Forbid("You can only respond to requests for your own children.");
             if (!offer.RequiresParentConsent)
                 return BadRequest("This offer does not require parental consent.");
+
             offer.ParentApproved = dto.Approve;
             offer.DateResponded = DateTime.UtcNow;
-            if (!dto.Approve)
-                offer.Status = "Declined";
+
+            // The real fix: the approval case was never setting Status
+            // at all before, meaning an approved offer could never
+            // actually count as "Recruited" on the scout's side.
+            offer.Status = dto.Approve ? "Accepted" : "Declined";
+
             await _context.SaveChangesAsync();
+
+            if (offer.Athlete.UserId is not null)
+            {
+                await _notificationService.CreateAsync(
+                    offer.Athlete.UserId.Value,
+                    dto.Approve ? "Offer Approved!" : "Offer Declined",
+                    dto.Approve
+                        ? $"Your parent approved the recruitment offer from {offer.Scout.Name}."
+                        : $"Your parent declined the recruitment offer from {offer.Scout.Name}.",
+                    "RecruitmentOfferResponse",
+                    offer.OfferId);
+            }
+
             return NoContent();
         }
 

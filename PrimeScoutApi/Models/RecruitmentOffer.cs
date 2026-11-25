@@ -23,6 +23,14 @@ public partial class RecruitmentOffer
 
     public DateTime? DateResponded { get; set; }
 
+    public string? Title { get; set; }
+
+    public DateOnly? EventDate { get; set; }
+
+    public string? Location { get; set; }
+
+    public string? AttachmentUrl { get; set; }
+
     public virtual Athlete Athlete { get; set; } = null!;
 
     public virtual Scout Scout { get; set; } = null!;

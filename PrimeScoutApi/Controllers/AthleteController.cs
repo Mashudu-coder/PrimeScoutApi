@@ -153,5 +153,80 @@ namespace PrimeScoutApi.Controllers
 
             return NoContent();
         }
+
+        //====================================================
+        // GET: api/Athlete/offers
+        // Every recruitment offer this athlete has received. For a
+        // minor, these are read-only on this side — RequiresParentConsent
+        // tells the frontend to show "awaiting your parent's decision"
+        // instead of Accept/Decline buttons, since the parent is the
+        // actual decision-maker for those.
+        //====================================================
+        [Authorize(Roles = "Athlete")]
+        [HttpGet("offers")]
+        public async Task<ActionResult<List<MyOfferDto>>> GetMyOffers()
+        {
+            var athlete = await GetCurrentAthleteAsync();
+            if (athlete is null)
+                return NotFound("Athlete profile not found.");
+
+            var offers = await _context.RecruitmentOffers
+                .Include(o => o.Scout)
+                .Where(o => o.AthleteId == athlete.AthleteId)
+                .OrderByDescending(o => o.DateSent)
+                .Select(o => new MyOfferDto
+                {
+                    OfferId = o.OfferId,
+                    ScoutName = o.Scout.Name,
+                    ScoutOrganization = o.Scout.Organization,
+                    ScoutVerified = false,
+                    Title = o.Title,
+                    EventDate = o.EventDate,
+                    Location = o.Location,
+                    AttachmentUrl = o.AttachmentUrl,
+                    Status = o.Status,
+                    RequiresParentConsent = o.RequiresParentConsent,
+                    DateSent = o.DateSent
+                })
+                .ToListAsync();
+
+            return Ok(offers);
+        }
+
+        //====================================================
+        // PUT: api/Athlete/offers/{offerId}/respond
+        // Accept or decline a recruitment offer — only available when
+        // the athlete is an adult. A minor's offer requires their
+        // parent's decision instead (see ParentController), so this
+        // deliberately refuses to act on any offer requiring consent.
+        //====================================================
+        [Authorize(Roles = "Athlete")]
+        [HttpPut("offers/{offerId}/respond")]
+        public async Task<IActionResult> RespondToOffer(int offerId, RespondToOfferDto dto)
+        {
+            var athlete = await GetCurrentAthleteAsync();
+            if (athlete is null)
+                return NotFound("Athlete profile not found.");
+
+            var offer = await _context.RecruitmentOffers
+                .Include(o => o.Scout)
+                .FirstOrDefaultAsync(o => o.OfferId == offerId);
+
+            if (offer is null)
+                return NotFound("Offer not found.");
+
+            if (offer.AthleteId != athlete.AthleteId)
+                return Forbid("This offer was not sent to you.");
+
+            if (offer.RequiresParentConsent)
+                return BadRequest("This offer requires your parent's decision, not yours.");
+
+            offer.Status = dto.Approve ? "Accepted" : "Declined";
+            offer.DateResponded = DateTime.UtcNow;
+
+            await _context.SaveChangesAsync();
+
+            return NoContent();
+        }
     }
 }

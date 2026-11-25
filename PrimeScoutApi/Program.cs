@@ -6,6 +6,7 @@ using Microsoft.OpenApi.Models;
 using PrimeScoutApi.Hubs;
 using PrimeScoutApi.Services;
 using PrimeScoutAPIs.Data;
+using QuestPDF.Infrastructure;
 using System.Text;
 
 namespace PrimeScoutApi
@@ -14,6 +15,10 @@ namespace PrimeScoutApi
     {
         public static void Main(string[] args)
         {
+            // QuestPDF requires a license declaration at startup — Community
+            // is free for this use case (open-source / small business).
+            QuestPDF.Settings.License = LicenseType.Community;
+
             var builder = WebApplication.CreateBuilder(args);
 
             // Add services to the container.
@@ -22,6 +27,7 @@ namespace PrimeScoutApi
             // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
             builder.Services.AddEndpointsApiExplorer();
             builder.Services.AddScoped<NotificationService>();
+            builder.Services.AddScoped<ReportService>();
             builder.Services.AddCors(options =>
             {
                 options.AddPolicy("AllowAll", policy =>

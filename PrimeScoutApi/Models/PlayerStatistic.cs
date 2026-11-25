@@ -23,6 +23,8 @@ public partial class PlayerStatistic
 
     public bool Verified { get; set; }
 
+    public bool Rejected { get; set; }
+
     public virtual Athlete? Athlete { get; set; }
 
     public virtual Match? Match { get; set; }
