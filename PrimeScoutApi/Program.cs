@@ -41,6 +41,10 @@ namespace PrimeScoutApi
 
             builder.Services.AddSwaggerGen(options =>
             {
+
+                options.CustomSchemaIds(type => type.FullName?.Replace("+", "."));
+
+
                 options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
                 {
                     Name = "Authorization",
@@ -126,7 +130,7 @@ namespace PrimeScoutApi
                 app.UseSwaggerUI();
             }
 
-            app.UseHttpsRedirection();
+            //app.UseHttpsRedirection();
 
 
             app.UseCors("AllowAll");   // add this line
