@@ -45,7 +45,7 @@ The API separates HTTP handling from business logic:
 
 
 Client  →  Controllers  →  Services  →  [Data layer / Database]
-                 ↘
+                 
                   SignalR Hubs (real-time messaging and notifications)
 
 
