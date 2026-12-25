@@ -15,8 +15,7 @@ namespace PrimeScoutApi
     {
         public static void Main(string[] args)
         {
-            // QuestPDF requires a license declaration at startup — Community
-            // is free for this use case (open-source / small business).
+            
             QuestPDF.Settings.License = LicenseType.Community;
 
             var builder = WebApplication.CreateBuilder(args);
@@ -24,7 +23,7 @@ namespace PrimeScoutApi
             // Add services to the container.
             builder.Services.AddControllers();
 
-            // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+           
             builder.Services.AddEndpointsApiExplorer();
             builder.Services.AddScoped<NotificationService>();
             builder.Services.AddScoped<ReportService>();
@@ -32,10 +31,10 @@ namespace PrimeScoutApi
             {
                 options.AddPolicy("AllowAll", policy =>
                 {
-                    policy.SetIsOriginAllowed(_ => true)  // reflects any origin, but not as a literal wildcard
+                    policy.SetIsOriginAllowed(_ => true)  
                           .AllowAnyMethod()
                           .AllowAnyHeader()
-                          .AllowCredentials();             // required for SignalR
+                          .AllowCredentials(); // for SignalR
                 });
             });
 
@@ -129,8 +128,8 @@ namespace PrimeScoutApi
             app.UseHttpsRedirection();
 
 
-            app.UseCors("AllowAll");   // add this line
-            app.UseAuthentication();   // must come before UseAuthorization
+            app.UseCors("AllowAll"); 
+            app.UseAuthentication();   
             app.UseAuthorization();
 
             app.MapControllers();
